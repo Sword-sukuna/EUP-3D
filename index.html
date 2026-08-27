@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>EUP — Resident Style Base</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div id="game-container">
+    <canvas id="gameCanvas" width="1280" height="720"></canvas>
+
+    <!-- Status HUD (minimal, RE-like) -->
+    <div id="hud">
+      <div id="health-block">
+        <span class="label">CONDIÇÃO</span>
+        <div id="health-bar"><div id="health-fill"></div></div>
+        <span id="health-text">FINE</span>
+      </div>
+      <div id="room-label">—</div>
+    </div>
+
+    <div id="prompt" class="hidden"></div>
+    <div id="message"></div>
+
+    <!-- Tela de porta / loading -->
+    <div id="door-screen" class="hidden">
+      <div class="door-anim"></div>
+      <p>…</p>
+    </div>
+
+    <!-- Inventário estilo RE -->
+    <div id="inventory-screen" class="hidden">
+      <div id="inv-panel">
+        <h2>INVENTÁRIO</h2>
+        <div id="inv-grid"></div>
+        <div id="inv-detail">
+          <div id="inv-item-name">—</div>
+          <div id="inv-item-desc">Selecione um item</div>
+          <div id="inv-actions">
+            <button type="button" id="btn-use" disabled>USAR</button>
+            <button type="button" id="btn-examine" disabled>EXAMINAR</button>
+            <button type="button" id="btn-combine" disabled>COMBINAR</button>
+          </div>
+        </div>
+        <p class="inv-hint">I / Tab fechar · Setas · Enter</p>
+      </div>
+    </div>
+
+    <!-- Menu -->
+    <div id="start-screen">
+      <h1>ECOS DA ÚLTIMA PORTA</h1>
+      <p class="sub">BASE · ESTILO RESIDENT EVIL CLÁSSICO</p>
+      <button type="button" id="btn-start">INICIAR</button>
+      <div class="controls-help">
+        <p><b>↑</b> andar · <b>↓</b> ré · <b>← →</b> girar</p>
+        <p><b>E / X</b> ação · <b>I / Tab</b> inventário · <b>F</b> lanterna</p>
+        <p class="note">Tank controls · câmera fixa por cômodo</p>
+      </div>
+    </div>
+
+    <div id="pause-screen" class="hidden">
+      <h2>PAUSA</h2>
+      <button type="button" id="btn-resume">CONTINUAR</button>
+      <button type="button" id="btn-to-menu">MENU</button>
+    </div>
+  </div>
+
+  <script src="js/items.js"></script>
+  <script src="js/rooms.js"></script>
+  <script src="js/player.js"></script>
+  <script src="js/inventory.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
