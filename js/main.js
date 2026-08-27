@@ -1,441 +1,479 @@
-// ========== MAIN — engine estilo RE clássico ==========
-const canvas = document.getElementById('gameCanvas');
-const ctx = canvas.getContext('2d');
-const W = canvas.width;
-const H = canvas.height;
+/**
+ * EUP — base 3D low-poly estilo Resident Evil PS1
+ * Three.js · flat shading · câmeras fixas · tank controls
+ */
+import * as THREE from 'three';
 
-let player = null;
-let currentRoomId = 'bar';
-let gameRunning = false;
-let paused = false;
-let transitioning = false;
-let frame = 0;
-const keys = {};
+// ---------- DOM ----------
+const wrap = document.getElementById('canvas-wrap');
+const startScreen = document.getElementById('start-screen');
+const btnStart = document.getElementById('btn-start');
+const promptEl = document.getElementById('prompt');
+const messageEl = document.getElementById('message');
+const condText = document.getElementById('cond-text');
+const roomNameEl = document.getElementById('room-name');
 
-function room() {
-  return getRoom(currentRoomId);
+function showMessage(text, ms = 2500) {
+  messageEl.textContent = text;
+  messageEl.classList.add('show');
+  clearTimeout(showMessage._t);
+  showMessage._t = setTimeout(() => messageEl.classList.remove('show'), ms);
 }
-
-function showMessage(text, duration = 2500) {
-  const el = document.getElementById('message');
-  el.textContent = text;
-  el.classList.add('show');
-  clearTimeout(el._t);
-  el._t = setTimeout(() => el.classList.remove('show'), duration);
-}
-
-function setPrompt(text) {
-  const el = document.getElementById('prompt');
-  if (!text) {
-    el.classList.add('hidden');
-    el.textContent = '';
+function setPrompt(t) {
+  if (!t) {
+    promptEl.classList.add('hidden');
+    promptEl.textContent = '';
     return;
   }
-  el.textContent = text;
-  el.classList.remove('hidden');
+  promptEl.textContent = t;
+  promptEl.classList.remove('hidden');
 }
 
-function updateHUD() {
-  if (!player) return;
-  const c = player.condition;
-  const fill = document.getElementById('health-fill');
-  const text = document.getElementById('health-text');
-  fill.style.width = Math.max(0, player.health) + '%';
-  fill.style.background = c.fill;
-  text.textContent = c.text;
-  text.style.color = c.color;
-  document.getElementById('room-label').textContent = room().name;
+// ---------- RENDERER (cara de PS1) ----------
+const renderer = new THREE.WebGLRenderer({
+  antialias: false, // serrilhado proposital
+  powerPreference: 'high-performance',
+});
+renderer.setSize(window.innerWidth, window.innerHeight, false);
+renderer.setPixelRatio(1); // resolução baixa = mais "PS1"
+renderer.shadowMap.enabled = false;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+wrap.appendChild(renderer.domElement);
+
+// pixel stretch: render interno menor
+const INTERNAL_W = 640;
+const INTERNAL_H = 360;
+const rt = new THREE.WebGLRenderTarget(INTERNAL_W, INTERNAL_H, {
+  minFilter: THREE.NearestFilter,
+  magFilter: THREE.NearestFilter,
+  generateMipmaps: false,
+});
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x080606);
+scene.fog = new THREE.FogExp2(0x0a0808, 0.045);
+
+// luz flat / vertex-ish
+const amb = new THREE.AmbientLight(0x3a3028, 0.55);
+scene.add(amb);
+const key = new THREE.DirectionalLight(0xffe0c0, 0.65);
+key.position.set(4, 10, 6);
+scene.add(key);
+const fill = new THREE.DirectionalLight(0x4060a0, 0.25);
+fill.position.set(-6, 4, -4);
+scene.add(fill);
+const lamp = new THREE.PointLight(0xffaa66, 1.2, 14, 2);
+lamp.position.set(0, 2.2, 0);
+scene.add(lamp);
+
+// ---------- HELPERS LOW POLY ----------
+function mat(color, opts = {}) {
+  return new THREE.MeshLambertMaterial({
+    color,
+    flatShading: true,
+    ...opts,
+  });
 }
 
-// ----- desenho de fundo "pré-render fake" -----
-function drawRoomBackground(r) {
-  const bg = r.bg;
-  // parede
-  ctx.fillStyle = bg.wall;
-  ctx.fillRect(0, 0, W, H);
-
-  // teto escuro
-  const ceil = ctx.createLinearGradient(0, 0, 0, r.floor.y);
-  ceil.addColorStop(0, '#050302');
-  ceil.addColorStop(1, bg.wall);
-  ctx.fillStyle = ceil;
-  ctx.fillRect(0, 0, W, r.floor.y);
-
-  // chão em perspectiva simples
-  const f = r.floor;
-  ctx.fillStyle = bg.floor;
-  ctx.fillRect(f.x, f.y, f.w, f.h);
-
-  // linhas de perspectiva no chão
-  ctx.strokeStyle = 'rgba(0,0,0,0.25)';
-  ctx.lineWidth = 1;
-  for (let i = 0; i <= 8; i++) {
-    const t = i / 8;
-    const y = f.y + f.h * t;
-    ctx.beginPath();
-    ctx.moveTo(f.x, y);
-    ctx.lineTo(f.x + f.w, y);
-    ctx.stroke();
-  }
-  for (let i = 0; i <= 10; i++) {
-    const t = i / 10;
-    const xTop = f.x + f.w * 0.15 + f.w * 0.7 * t;
-    const xBot = f.x + f.w * t;
-    ctx.beginPath();
-    ctx.moveTo(xTop, f.y);
-    ctx.lineTo(xBot, f.y + f.h);
-    ctx.stroke();
-  }
-
-  // parede do fundo (faixa)
-  ctx.fillStyle = bg.accent;
-  ctx.globalAlpha = 0.35;
-  ctx.fillRect(f.x, f.y - 80, f.w, 80);
-  ctx.globalAlpha = 1;
-
-  // vinheta
-  const vig = ctx.createRadialGradient(W / 2, H / 2, H * 0.2, W / 2, H / 2, H * 0.75);
-  vig.addColorStop(0, 'rgba(0,0,0,0)');
-  vig.addColorStop(1, 'rgba(0,0,0,0.55)');
-  ctx.fillStyle = vig;
-  ctx.fillRect(0, 0, W, H);
-
-  // props
-  for (const p of r.props || []) {
-    ctx.fillStyle = 'rgba(20,12,8,0.85)';
-    ctx.fillRect(p.x - p.w / 2, p.y - p.h / 2, p.w, p.h);
-    ctx.strokeStyle = 'rgba(80,60,40,0.6)';
-    ctx.strokeRect(p.x - p.w / 2, p.y - p.h / 2, p.w, p.h);
-  }
+function box(w, h, d, color, x = 0, y = 0, z = 0) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(color));
+  m.position.set(x, y, z);
+  m.geometry.computeVertexNormals();
+  return m;
 }
 
-function drawDoor(d) {
-  const locked = d.locked;
-  ctx.save();
-  ctx.translate(d.x, d.y);
-  // moldura
-  ctx.fillStyle = locked ? '#3a1510' : '#2a2010';
-  ctx.fillRect(-18, -36, 36, 72);
-  ctx.strokeStyle = locked ? '#8a3030' : '#6a5030';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(-18, -36, 36, 72);
-  // maçaneta
-  ctx.fillStyle = '#c0a040';
-  ctx.beginPath();
-  ctx.arc(10, 0, 3, 0, Math.PI * 2);
-  ctx.fill();
-  if (locked) {
-    ctx.fillStyle = 'rgba(180,40,40,0.5)';
-    ctx.fillRect(-18, -36, 36, 72);
-  }
-  ctx.restore();
+function wedgeFloor(w, d, color) {
+  // chão único
+  const m = box(w, 0.15, d, color, 0, -0.075, 0);
+  return m;
 }
 
-function drawPickup(p) {
-  if (p.taken) return;
-  const def = getItemDef(p.item);
-  const bob = Math.sin(frame * 0.08) * 3;
-  ctx.fillStyle = 'rgba(200,160,60,0.2)';
-  ctx.beginPath();
-  ctx.arc(p.x, p.y + bob, 16, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.font = '18px serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(def.icon, p.x, p.y + bob);
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
+// ---------- CENÁRIO: HALL + CORREDOR + QUARTO ----------
+const world = new THREE.Group();
+scene.add(world);
+
+function buildHall() {
+  const g = new THREE.Group();
+  g.name = 'hall';
+
+  // chão
+  g.add(box(16, 0.2, 12, 0x3a2a1c, 0, -0.1, 0));
+  // tapete
+  g.add(box(4, 0.05, 8, 0x5a1820, 0, 0.02, 0));
+
+  // paredes
+  const wallH = 4.2;
+  const wt = 0.35;
+  // norte
+  g.add(box(16, wallH, wt, 0x2a1c14, 0, wallH / 2, -6));
+  // sul (com vão de porta)
+  g.add(box(6, wallH, wt, 0x2a1c14, -5, wallH / 2, 6));
+  g.add(box(6, wallH, wt, 0x2a1c14, 5, wallH / 2, 6));
+  g.add(box(4, 1.2, wt, 0x2a1c14, 0, wallH - 0.6, 6)); // lintel
+  // leste / oeste
+  g.add(box(wt, wallH, 12, 0x241810, -8, wallH / 2, 0));
+  g.add(box(wt, wallH, 12, 0x241810, 8, wallH / 2, 0));
+
+  // colunas low poly
+  for (const x of [-5, 5]) {
+    const col = box(0.7, 3.6, 0.7, 0x4a3a28, x, 1.8, -3);
+    g.add(col);
+  }
+
+  // escada (bloco)
+  g.add(box(3.5, 0.35, 1.2, 0x4a3828, 0, 0.15, -3.5));
+  g.add(box(3.5, 0.35, 1.2, 0x4a3828, 0, 0.5, -4.5));
+  g.add(box(3.5, 0.35, 1.2, 0x4a3828, 0, 0.85, -5.3));
+
+  // estátuas toscas
+  for (const x of [-6, 6]) {
+    g.add(box(0.6, 1.4, 0.6, 0x6a6a70, x, 0.7, -4.5));
+    g.add(box(0.45, 0.45, 0.45, 0x8a8a90, x, 1.55, -4.5)); // cabeça
+  }
+
+  // porta sul (visual)
+  const door = box(1.6, 2.6, 0.12, 0x5a3a20, 0, 1.3, 5.85);
+  door.name = 'door_to_corridor';
+  g.add(door);
+
+  // luminária no teto
+  g.add(box(1.2, 0.15, 1.2, 0x8a7050, 0, 3.9, 0));
+
+  world.add(g);
+  return g;
 }
 
-function drawPlayer() {
-  if (!player) return;
-  const x = player.x;
-  const y = player.y;
+function buildCorridor() {
+  const g = new THREE.Group();
+  g.name = 'corridor';
+  g.position.set(0, 0, 12);
 
-  // sombra
-  ctx.fillStyle = 'rgba(0,0,0,0.35)';
-  ctx.beginPath();
-  ctx.ellipse(x, y + 10, 12, 5, 0, 0, Math.PI * 2);
-  ctx.fill();
+  g.add(box(4.5, 0.2, 14, 0x2a2420, 0, -0.1, 0));
+  // paredes
+  g.add(box(0.3, 3.5, 14, 0x1e1814, -2.25, 1.75, 0));
+  g.add(box(0.3, 3.5, 14, 0x1e1814, 2.25, 1.75, 0));
+  g.add(box(4.5, 0.3, 14, 0x151210, 0, 3.5, 0)); // teto baixo
 
-  // corpo
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(player.angle + Math.PI / 2);
+  // portas laterais
+  g.add(box(0.1, 2.2, 1.2, 0x4a3020, -2.1, 1.1, -3));
+  g.add(box(0.1, 2.2, 1.2, 0x4a3020, 2.1, 1.1, 2));
 
-  // torso
-  ctx.fillStyle = '#4a6a8a';
-  ctx.fillRect(-8, -6, 16, 18);
-  // cabeça
-  ctx.fillStyle = '#c4a070';
-  ctx.beginPath();
-  ctx.arc(0, -12, 7, 0, Math.PI * 2);
-  ctx.fill();
-  // direção (ombro)
-  ctx.fillStyle = '#3a5070';
-  ctx.fillRect(-10, -2, 6, 10);
-  ctx.fillRect(4, -2, 6, 10);
+  // porta fim → quarto
+  const door = box(1.5, 2.4, 0.12, 0x5a3a20, 0, 1.2, 6.9);
+  door.name = 'door_to_room';
+  g.add(door);
 
-  ctx.restore();
-
-  // lanterna cone
-  if (player.lanternOn) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(player.angle);
-    const g = ctx.createRadialGradient(0, 0, 5, 40, 0, 140);
-    g.addColorStop(0, 'rgba(255,210,140,0.25)');
-    g.addColorStop(1, 'rgba(255,200,100,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.arc(0, 0, 140, -0.45, 0.45);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
+  // luzes de corredor (pontos escuros)
+  for (const z of [-4, 0, 4]) {
+    g.add(box(0.4, 0.1, 0.4, 0x6a5030, 0, 3.3, z));
   }
+
+  world.add(g);
+  return g;
 }
 
-function draw() {
-  const r = room();
-  drawRoomBackground(r);
-  for (const d of r.doors) drawDoor(d);
-  for (const p of r.pickups) drawPickup(p);
-  drawPlayer();
+function buildSideRoom() {
+  const g = new THREE.Group();
+  g.name = 'bedroom';
+  g.position.set(0, 0, 22);
 
-  // escurecer se sem lanterna em cômodo cold/mansion
-  if (r.bg.mood === 'cold' || r.bg.mood === 'mansion') {
-    if (!player || !player.lanternOn) {
-      ctx.fillStyle = 'rgba(0,0,0,0.45)';
-      ctx.fillRect(0, 0, W, H);
-      // luz mínima no player
-      if (player) {
-        const g = ctx.createRadialGradient(player.x, player.y, 20, player.x, player.y, 100);
-        g.addColorStop(0, 'rgba(0,0,0,0)');
-        g.addColorStop(1, 'rgba(0,0,0,0.45)');
-        ctx.fillStyle = g;
-        // punch hole - redraw is hard; simple radial clear approx
-      }
-    }
-  }
+  g.add(box(10, 0.2, 8, 0x3a2820, 0, -0.1, 0));
+  g.add(box(10, 3.8, 0.3, 0x2a1c18, 0, 1.9, -4));
+  g.add(box(0.3, 3.8, 8, 0x241810, -5, 1.9, 0));
+  g.add(box(0.3, 3.8, 8, 0x241810, 5, 1.9, 0));
+  g.add(box(10, 3.8, 0.3, 0x2a1c18, 0, 1.9, 4));
+
+  // cama low poly
+  g.add(box(2.2, 0.4, 3.5, 0x4a2030, -2.5, 0.3, -1));
+  g.add(box(2.2, 0.5, 0.4, 0x6a3040, -2.5, 0.7, -2.5));
+
+  // cômoda
+  g.add(box(1.8, 1.2, 0.7, 0x5a4030, 3, 0.6, -3));
+
+  // item no chão (chave)
+  const keyMesh = box(0.25, 0.08, 0.5, 0xc0a040, 2, 0.08, 1);
+  keyMesh.name = 'pickup_key';
+  g.add(keyMesh);
+
+  world.add(g);
+  return g;
 }
 
-function getNearDoor() {
-  const r = room();
-  for (const d of r.doors) {
-    if (Math.hypot(player.x - d.x, player.y - d.y) < d.r + 8) return d;
-  }
-  return null;
+const hall = buildHall();
+const corridor = buildCorridor();
+const bedroom = buildSideRoom();
+
+// colisão bem simples: AABB por zona
+const solidBoxes = [
+  // hall walls approx (inner)
+  { min: new THREE.Vector3(-8, 0, -6.2), max: new THREE.Vector3(8, 4, -5.7) },
+  { min: new THREE.Vector3(-8.2, 0, -6), max: new THREE.Vector3(-7.7, 4, 6) },
+  { min: new THREE.Vector3(7.7, 0, -6), max: new THREE.Vector3(8.2, 4, 6) },
+  // colunas
+  { min: new THREE.Vector3(-5.4, 0, -3.4), max: new THREE.Vector3(-4.6, 4, -2.6) },
+  { min: new THREE.Vector3(4.6, 0, -3.4), max: new THREE.Vector3(5.4, 4, -2.6) },
+];
+
+// ---------- PLAYER LOW POLY ----------
+function createPlayer() {
+  const g = new THREE.Group();
+
+  const body = box(0.55, 0.9, 0.35, 0x3a5a7a, 0, 0.95, 0);
+  const legs = box(0.5, 0.7, 0.3, 0x2a2a40, 0, 0.35, 0);
+  const head = box(0.4, 0.4, 0.4, 0xc4a070, 0, 1.55, 0);
+  const armL = box(0.18, 0.7, 0.18, 0x3a5a7a, -0.4, 0.9, 0);
+  const armR = box(0.18, 0.7, 0.18, 0x3a5a7a, 0.4, 0.9, 0);
+
+  g.add(body, legs, head, armL, armR);
+  g.position.set(0, 0, 2);
+  scene.add(g);
+  return g;
 }
 
-function getNearPickup() {
-  const r = room();
-  for (const p of r.pickups) {
-    if (p.taken) continue;
-    if (Math.hypot(player.x - p.x, player.y - p.y) < 28) return p;
-  }
-  return null;
+const player = createPlayer();
+const playerState = {
+  angle: 0, // Y rotation
+  speed: 0.065,
+  turn: 0.045,
+  health: 100,
+  hasKey: false,
+  room: 'hall',
+};
+
+// ---------- CÂMERAS FIXAS (estilo RE) ----------
+const cameras = {
+  hall_main: {
+    pos: new THREE.Vector3(0, 5.5, 9.5),
+    look: new THREE.Vector3(0, 1.2, 0),
+    room: 'hall',
+    zone: (p) => p.z < 5.5 && p.z > -6 && Math.abs(p.x) < 7.5,
+  },
+  hall_stairs: {
+    pos: new THREE.Vector3(6.5, 4.2, -1),
+    look: new THREE.Vector3(0, 1.5, -4),
+    room: 'hall',
+    zone: (p) => p.z < -2 && p.z > -6,
+  },
+  corridor: {
+    pos: new THREE.Vector3(5.5, 3.2, 12),
+    look: new THREE.Vector3(0, 1.2, 14),
+    room: 'corridor',
+    zone: (p) => p.z >= 5.5 && p.z < 19,
+  },
+  bedroom: {
+    pos: new THREE.Vector3(-6, 4.5, 26),
+    look: new THREE.Vector3(0, 1, 22),
+    room: 'bedroom',
+    zone: (p) => p.z >= 19,
+  },
+};
+
+let activeCamId = 'hall_main';
+const camera = new THREE.PerspectiveCamera(42, INTERNAL_W / INTERNAL_H, 0.1, 80);
+function applyCamera(id) {
+  const c = cameras[id];
+  if (!c) return;
+  activeCamId = id;
+  camera.position.copy(c.pos);
+  camera.lookAt(c.look);
+  roomNameEl.textContent =
+    c.room === 'hall' ? 'Hall da Mansão' :
+    c.room === 'corridor' ? 'Corredor' : 'Quarto';
+  playerState.room = c.room;
 }
 
-function updatePrompt() {
-  if (!gameRunning || invOpen || transitioning || paused) {
-    setPrompt('');
-    return;
-  }
-  const door = getNearDoor();
-  if (door) {
-    setPrompt(door.locked ? `🔒 ${door.label} — trancada` : `E — ${door.label}`);
-    return;
-  }
-  const pick = getNearPickup();
-  if (pick) {
-    const def = getItemDef(pick.item);
-    setPrompt(`E — Pegar ${def.name}`);
-    return;
-  }
-  setPrompt('');
-}
+applyCamera('hall_main');
 
-function interact() {
-  if (!player || transitioning) return;
-
-  const pick = getNearPickup();
-  if (pick) {
-    if (player.addItem(pick.item)) {
-      pick.taken = true;
-      const def = getItemDef(pick.item);
-      showMessage(`Pegou: ${def.name}`);
-      updateHUD();
-    } else {
-      showMessage('Inventário cheio.');
-    }
-    return;
-  }
-
-  const door = getNearDoor();
-  if (door) {
-    if (door.locked) {
-      if (door.needKey && player.hasItem(door.needKey)) {
-        door.locked = false;
-        player.removeItem(door.needKey);
-        showMessage('A porta destrancou.');
-        // não entra ainda — precisa apertar de novo (estilo RE)
-        return;
-      }
-      showMessage('Trancada. Precisa da chave certa.');
+function updateCameraByZone() {
+  const p = player.position;
+  // prioridade por zona
+  const order = ['bedroom', 'corridor', 'hall_stairs', 'hall_main'];
+  for (const id of order) {
+    if (cameras[id].zone(p)) {
+      if (activeCamId !== id) applyCamera(id);
       return;
     }
-    goToRoom(door.target, door.spawnAt);
   }
 }
 
-function goToRoom(roomId, spawn) {
-  if (transitioning) return;
-  transitioning = true;
-  const screen = document.getElementById('door-screen');
-  screen.classList.remove('hidden');
-
-  setTimeout(() => {
-    currentRoomId = roomId;
-    const r = room();
-    // reset pickups? no — keep taken state in ROOMS object
-    if (spawn) {
-      player.x = spawn.x;
-      player.y = spawn.y;
-      player.angle = spawn.angle;
-    } else {
-      player.x = r.spawn.x;
-      player.y = r.spawn.y;
-      player.angle = r.spawn.angle;
-    }
-    updateHUD();
-    setTimeout(() => {
-      screen.classList.add('hidden');
-      transitioning = false;
-      showMessage(r.name, 1500);
-    }, 400);
-  }, 700);
-}
-
-function update() {
-  if (!gameRunning || !player || paused || invOpen || transitioning) return;
-  frame++;
-
-  let forward = 0;
-  let turn = 0;
-  if (keys['arrowup'] || keys['w']) forward += 1;
-  if (keys['arrowdown'] || keys['s']) forward -= 1;
-  if (keys['arrowleft'] || keys['a']) turn -= 1;
-  if (keys['arrowright'] || keys['d']) turn += 1;
-
-  player.tankMove(forward, turn, room());
-  updatePrompt();
-  updateHUD();
-}
-
-function loop() {
-  update();
-  if (gameRunning) draw();
-  requestAnimationFrame(loop);
-}
-
-function initGame() {
-  player = new Player();
-  currentRoomId = 'bar';
-  const r = room();
-  player.x = r.spawn.x;
-  player.y = r.spawn.y;
-  player.angle = r.spawn.angle;
-
-  // reset pickups / doors locks
-  for (const id of Object.keys(ROOMS)) {
-    const rm = ROOMS[id];
-    for (const p of rm.pickups) p.taken = false;
-    for (const d of rm.doors) {
-      if (d.needKey) d.locked = true;
-    }
-  }
-
-  gameRunning = true;
-  paused = false;
-  document.getElementById('start-screen').classList.add('hidden');
-  document.getElementById('pause-screen').classList.add('hidden');
-  closeInventory();
-  updateHUD();
-  showMessage('Você acorda no bar. Algo está errado.', 3000);
-}
-
-function togglePause() {
-  if (!gameRunning || invOpen || transitioning) return;
-  paused = !paused;
-  document.getElementById('pause-screen').classList.toggle('hidden', !paused);
-}
-
-// ----- input -----
+// ---------- CONTROLES TANK ----------
+const keys = {};
 window.addEventListener('keydown', (e) => {
-  const k = e.key.toLowerCase();
-  keys[k] = true;
+  keys[e.key.toLowerCase()] = true;
   if (['arrowup','arrowdown','arrowleft','arrowright',' '].includes(e.key.toLowerCase()) || e.key.startsWith('Arrow')) {
     e.preventDefault();
   }
-
-  // inventário aberto
-  if (invOpen) {
-    if (k === 'i' || k === 'tab' || k === 'escape') {
-      e.preventDefault();
-      closeInventory();
-      return;
-    }
-    if (k === 'arrowleft' || k === 'a') invMove('left');
-    if (k === 'arrowright' || k === 'd') invMove('right');
-    if (k === 'arrowup' || k === 'w') invMove('up');
-    if (k === 'arrowdown' || k === 's') invMove('down');
-    if (k === 'enter' || k === 'x') useSelectedItem();
-    if (k === 'e') examineSelectedItem();
-    return;
-  }
-
-  if (!gameRunning) return;
-  if (transitioning) return;
-
-  if (k === 'escape') togglePause();
-  if (paused) return;
-
-  if (k === 'i' || k === 'tab') {
-    e.preventDefault();
-    openInventory();
-    return;
-  }
-  if (k === 'e' || k === 'x' || k === ' ') {
-    e.preventDefault();
-    interact();
-  }
-  if (k === 'f') {
-    if (player.lantern) {
-      player.lanternOn = !player.lanternOn;
-      showMessage(player.lanternOn ? 'Lanterna ligada.' : 'Lanterna desligada.');
-    } else {
-      showMessage('Você não tem lanterna.');
-    }
-  }
+  if (e.key.toLowerCase() === 'e') tryInteract();
+  if (e.key.toLowerCase() === 'c') cycleCamera();
 });
-
 window.addEventListener('keyup', (e) => {
   keys[e.key.toLowerCase()] = false;
 });
 
-document.getElementById('btn-start').addEventListener('click', initGame);
-document.getElementById('btn-resume').addEventListener('click', () => {
-  paused = false;
-  document.getElementById('pause-screen').classList.add('hidden');
+function cycleCamera() {
+  const ids = Object.keys(cameras);
+  const i = ids.indexOf(activeCamId);
+  applyCamera(ids[(i + 1) % ids.length]);
+  showMessage('Câmera: ' + activeCamId);
+}
+
+function tryInteract() {
+  const p = player.position;
+  // porta hall → corredor
+  if (Math.hypot(p.x - 0, p.z - 5.5) < 1.3 && p.z < 6.2) {
+    player.position.set(0, 0, 6.8);
+    applyCamera('corridor');
+    showMessage('Corredor');
+    return;
+  }
+  // porta corredor → quarto
+  if (p.z > 17.5 && p.z < 19.5 && Math.abs(p.x) < 1.2) {
+    player.position.set(0, 0, 19.8);
+    applyCamera('bedroom');
+    showMessage('Quarto');
+    return;
+  }
+  // volta quarto → corredor
+  if (playerState.room === 'bedroom' && p.z < 19.2 && Math.abs(p.x) < 1.5) {
+    player.position.set(0, 0, 18.2);
+    applyCamera('corridor');
+    return;
+  }
+  // volta corredor → hall
+  if (playerState.room === 'corridor' && p.z < 7 && Math.abs(p.x) < 1.5) {
+    player.position.set(0, 0, 5.2);
+    applyCamera('hall_main');
+    return;
+  }
+  // pegar chave
+  if (playerState.room === 'bedroom' && !playerState.hasKey) {
+    const keyObj = bedroom.getObjectByName('pickup_key');
+    if (keyObj && Math.hypot(p.x - keyObj.position.x - bedroom.position.x, p.z - (keyObj.position.z + bedroom.position.z)) < 1.5) {
+      playerState.hasKey = true;
+      keyObj.visible = false;
+      showMessage('Pegou: Chave da Mansão');
+      return;
+    }
+  }
+}
+
+function updatePromptNear() {
+  const p = player.position;
+  if (Math.hypot(p.x, p.z - 5.5) < 1.4 && playerState.room === 'hall') {
+    setPrompt('E — Entrar no corredor');
+    return;
+  }
+  if (p.z > 17.5 && p.z < 19.5 && Math.abs(p.x) < 1.3) {
+    setPrompt('E — Abrir porta');
+    return;
+  }
+  if (playerState.room === 'bedroom' && !playerState.hasKey) {
+    const kx = 2, kz = 23;
+    if (Math.hypot(p.x - kx, p.z - kz) < 1.6) {
+      setPrompt('E — Pegar chave');
+      return;
+    }
+  }
+  setPrompt('');
+}
+
+function collides(x, z) {
+  // limites do hall
+  if (z < 5.5) {
+    if (x < -7.4 || x > 7.4) return true;
+    if (z < -5.6) return true;
+    // colunas
+    if (Math.abs(x - -5) < 0.55 && Math.abs(z - -3) < 0.55) return true;
+    if (Math.abs(x - 5) < 0.55 && Math.abs(z - -3) < 0.55) return true;
+    // parede sul com porta (vão -0.9..0.9)
+    if (z > 5.3 && Math.abs(x) > 0.95) return true;
+  }
+  // corredor
+  if (z >= 5.5 && z < 19) {
+    if (x < -1.9 || x > 1.9) return true;
+  }
+  // quarto
+  if (z >= 19) {
+    if (x < -4.6 || x > 4.6) return true;
+    if (z > 25.5 || z < 18.6) return true;
+  }
+  return false;
+}
+
+let gameRunning = false;
+
+function updatePlayer() {
+  if (!gameRunning) return;
+
+  let turn = 0;
+  let forward = 0;
+  if (keys['arrowleft'] || keys['a']) turn += 1;
+  if (keys['arrowright'] || keys['d']) turn -= 1;
+  if (keys['arrowup'] || keys['w']) forward += 1;
+  if (keys['arrowdown'] || keys['s']) forward -= 1;
+
+  playerState.angle += turn * playerState.turn;
+  player.rotation.y = playerState.angle;
+
+  if (forward !== 0) {
+    const dx = Math.sin(playerState.angle) * playerState.speed * forward;
+    const dz = Math.cos(playerState.angle) * playerState.speed * forward;
+    const nx = player.position.x + dx;
+    const nz = player.position.z + dz;
+    if (!collides(nx, nz)) {
+      player.position.x = nx;
+      player.position.z = nz;
+    } else if (!collides(nx, player.position.z)) {
+      player.position.x = nx;
+    } else if (!collides(player.position.x, nz)) {
+      player.position.z = nz;
+    }
+  }
+
+  updateCameraByZone();
+  updatePromptNear();
+
+  // bob leve
+  const t = performance.now() * 0.008;
+  if (forward !== 0) {
+    player.position.y = Math.abs(Math.sin(t * 2)) * 0.04;
+  } else {
+    player.position.y = 0;
+  }
+}
+
+// fullscreen quad pra upscale nearest
+const screenScene = new THREE.Scene();
+const screenCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const screenMat = new THREE.MeshBasicMaterial({ map: rt.texture });
+screenMat.map.minFilter = THREE.NearestFilter;
+screenMat.map.magFilter = THREE.NearestFilter;
+const screenQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), screenMat);
+screenScene.add(screenQuad);
+
+function loop() {
+  requestAnimationFrame(loop);
+  updatePlayer();
+
+  // render baixa res → tela
+  renderer.setRenderTarget(rt);
+  renderer.render(scene, camera);
+  renderer.setRenderTarget(null);
+  renderer.render(screenScene, screenCam);
+}
+
+window.addEventListener('resize', () => {
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
 });
-document.getElementById('btn-to-menu').addEventListener('click', () => {
-  gameRunning = false;
-  paused = false;
-  document.getElementById('pause-screen').classList.add('hidden');
-  document.getElementById('start-screen').classList.remove('hidden');
+
+btnStart.addEventListener('click', () => {
+  gameRunning = true;
+  startScreen.classList.add('hidden');
+  player.position.set(0, 0, 2);
+  playerState.angle = Math.PI; // de costas pra escada, olhando porta
+  player.rotation.y = playerState.angle;
+  applyCamera('hall_main');
+  showMessage('Hall da mansão. Explore os corredores.');
 });
-document.getElementById('btn-use').addEventListener('click', useSelectedItem);
-document.getElementById('btn-examine').addEventListener('click', examineSelectedItem);
 
 loop();
